@@ -1,0 +1,346 @@
+<!doctype html>
+<html lang="fi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lahja-arvonta</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,600&family=Inter:wght@400;500&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --paper: #f4efe6;
+    --ink: #1d1b18;
+    --soft: #6f685e;
+    --rule: #d8cfc0;
+    --accent: #7a1f1f;
+  }
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    margin: 0; background: var(--paper); color: var(--ink);
+    font: 16px/1.55 Inter, system-ui, sans-serif;
+  }
+  main { max-width: 440px; margin: 0 auto; padding: 56px 20px 80px; }
+
+  h1 {
+    font: 600 2.6rem/1.05 Fraunces, Georgia, serif;
+    letter-spacing: -0.02em; margin: 0;
+  }
+  .lede { color: var(--soft); margin: 14px 0 40px; }
+
+  section { margin-bottom: 40px; }
+  .label {
+    font-size: .75rem; letter-spacing: .12em; text-transform: uppercase;
+    color: var(--soft); margin: 0 0 10px;
+  }
+
+  input {
+    width: 100%; font: inherit; color: var(--ink); background: transparent;
+    border: 0; border-bottom: 1.5px solid var(--ink); border-radius: 0;
+    padding: 8px 0; outline: none;
+  }
+  input::placeholder { color: #a39a8c; }
+  input:focus { border-bottom-color: var(--accent); }
+
+  .line { display: flex; gap: 14px; align-items: flex-end; }
+  .line input { flex: 1; min-width: 0; }
+
+  button {
+    font: 500 .95rem Inter, system-ui, sans-serif; cursor: pointer;
+    background: var(--ink); color: var(--paper); border: 0; border-radius: 3px;
+    padding: 10px 16px; white-space: nowrap;
+  }
+  button:hover { background: var(--accent); }
+  button:disabled { opacity: .45; cursor: default; }
+  .link {
+    background: none; color: var(--soft); padding: 0; border-radius: 0;
+    font-size: .9rem; text-decoration: underline; text-underline-offset: 3px;
+  }
+  .link:hover { background: none; color: var(--ink); }
+
+  ol { margin: 0; padding: 0; list-style: none; counter-reset: n; }
+  ol li {
+    counter-increment: n; display: flex; align-items: baseline; gap: 12px;
+    padding: 9px 0; border-bottom: 1px solid var(--rule);
+  }
+  ol li::before {
+    content: counter(n); font: 400 .85rem Fraunces, Georgia, serif;
+    color: var(--soft); width: 1.4em;
+  }
+  ol li .who { flex: 1; }
+  ol li .you { color: var(--soft); font-size: .85rem; }
+  ol li .x { font-size: .85rem; }
+  .empty { color: var(--soft); font-style: italic; margin: 0; }
+
+  .result {
+    border-top: 1.5px solid var(--ink); border-bottom: 1.5px solid var(--ink);
+    padding: 28px 0; text-align: center;
+  }
+  .result p { margin: 0; color: var(--soft); }
+  .result .name {
+    font: 600 2.4rem/1.1 Fraunces, Georgia, serif; color: var(--accent);
+    margin: 10px 0 18px; word-break: break-word;
+  }
+
+  .code {
+    font: .95rem ui-monospace, Consolas, monospace; word-break: break-all;
+    padding: 12px 0; border-top: 1px dashed var(--soft); border-bottom: 1px dashed var(--soft);
+    margin: 10px 0 14px; user-select: all;
+  }
+  .small { font-size: .9rem; color: var(--soft); }
+  .err { color: var(--accent); font-size: .9rem; margin: 8px 0 0; min-height: 1.2em; }
+  .actions { display: flex; gap: 18px; flex-wrap: wrap; margin-top: 14px; }
+
+  footer { border-top: 1px solid var(--rule); padding-top: 18px; }
+  .hidden { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Lahja-arvonta</h1>
+  <p class="lede" id="status">&nbsp;</p>
+
+  <!-- Liity -->
+  <section id="joinSec" class="hidden">
+    <p class="label">Liity mukaan</p>
+    <form id="joinForm" class="line">
+      <input id="name" autocomplete="off" maxlength="40" placeholder="Nimesi">
+      <button>Liity</button>
+    </form>
+    <p class="err" id="joinErr"></p>
+    <button class="link" id="haveCode">Olen jo mukana</button>
+  </section>
+
+  <!-- Kirjaudu koodilla -->
+  <section id="loginSec" class="hidden">
+    <p class="label">Kirjaudu koodilla</p>
+    <form id="loginForm" class="line">
+      <input id="loginCode" autocomplete="off" placeholder="Salainen koodi">
+      <button>Jatka</button>
+    </form>
+    <p class="err" id="loginErr"></p>
+    <button class="link" id="backToJoin">Takaisin</button>
+  </section>
+
+  <!-- Uusi koodi -->
+  <section id="newCodeSec" class="hidden">
+    <p class="label">Tallenna tämä</p>
+    <p style="margin:0">Tämä on sinun koodisi. Tällä laitteella pääset sisään ilman sitä, mutta muilta laitteilta tarvitset sen. Ota vaikka kuvakaappaus.</p>
+    <div class="code" id="newCode"></div>
+    <button id="newCodeOk">Tallensin</button>
+  </section>
+
+  <!-- Oma tila -->
+  <section id="meSec" class="hidden">
+    <p class="label">Sinä: <span id="meName"></span></p>
+
+    <p id="meWaiting" style="margin:0">Olet listalla. Kun kaikki ovat mukana, arvonta tehdään. Katso sitten tältä sivulta, kenelle ostat lahjan.</p>
+
+    <div id="meDrawn" class="hidden">
+      <div id="revealBox">
+        <p style="margin:0 0 14px">Arvonta on tehty. Katso yksin.</p>
+        <button id="revealBtn">Näytä kenelle ostan</button>
+      </div>
+      <div id="giftBox" class="result hidden">
+        <p>Ostat lahjan</p>
+        <div class="name" id="giftTo"></div>
+        <button class="link" id="hideBtn">Piilota</button>
+      </div>
+    </div>
+
+    <div class="actions">
+      <button class="link" id="showCode">Näytä koodini</button>
+      <button class="link" id="logoutBtn">Kirjaudu ulos</button>
+      <button class="link" id="leaveBtn">Poistu arvonnasta</button>
+    </div>
+    <div class="code hidden" id="meCode"></div>
+  </section>
+
+  <!-- Lista -->
+  <section>
+    <p class="label">Mukana <span id="count"></span></p>
+    <ol id="list"></ol>
+    <p class="empty hidden" id="emptyList">Ei vielä ketään.</p>
+  </section>
+
+  <!-- Järjestäjä -->
+  <footer>
+    <button class="link" id="adminToggle">Järjestäjälle</button>
+    <div id="adminSec" class="hidden" style="margin-top:16px">
+      <form id="adminForm" class="line">
+        <input id="adminCode" autocomplete="off" placeholder="Järjestäjän koodi">
+        <button>Avaa</button>
+      </form>
+      <div id="adminTools" class="hidden">
+        <p class="small" style="margin-top:0">Voit poistaa nimiä listalta ennen arvontaa. Arvonnan jälkeen kukaan, et sinäkään, näe kuka sai kenet.</p>
+        <div class="actions" style="align-items:center">
+          <button id="drawBtn">Tee arvonta</button>
+          <button class="link" id="resetBtn">Tyhjennä kaikki</button>
+        </div>
+      </div>
+      <p class="err" id="adminErr"></p>
+    </div>
+  </footer>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const show = (id, on) => $(id).classList.toggle("hidden", !on);
+const ls = {
+  get: (k) => { try { return localStorage.getItem(k); } catch { return null; } },
+  set: (k, v) => { try { localStorage.setItem(k, v); } catch {} },
+  del: (k) => { try { localStorage.removeItem(k); } catch {} },
+};
+
+let token = ls.get("arvontaToken");
+let adminCode = null;
+let view = "join";        // join | login | newcode
+let pub = { drawn: false, participants: [] };
+
+async function api(path, body) {
+  const res = await fetch(path, body === undefined ? {} : {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw Object.assign(new Error(data.error || "Jotain meni vikaan."), { status: res.status });
+  return data;
+}
+
+async function refresh() {
+  pub = await api("/api/state");
+  let me = null;
+  if (token) {
+    try { me = await api("/api/me", { token }); }
+    catch (e) { if (e.status === 404) { token = null; ls.del("arvontaToken"); } }
+  }
+
+  const n = pub.participants.length;
+  $("status").textContent = pub.drawn
+    ? "Arvonta on tehty. Jokainen näkee vain oman lahjansaajansa."
+    : "Laita nimesi listalle. Kun kaikki ovat mukana, arvotaan kuka ostaa lahjan kenelle.";
+
+  $("count").textContent = n ? `(${n})` : "";
+  show("emptyList", n === 0);
+  $("list").replaceChildren(...pub.participants.map((name) => {
+    const li = document.createElement("li");
+    const who = document.createElement("span");
+    who.className = "who"; who.textContent = name;
+    li.append(who);
+    if (me && me.name === name) {
+      const y = document.createElement("span");
+      y.className = "you"; y.textContent = "sinä";
+      li.append(y);
+    }
+    if (adminCode && !pub.drawn) {
+      const b = document.createElement("button");
+      b.className = "link x"; b.textContent = "poista";
+      b.onclick = () => adminAction("/api/remove", { name }, `Poistetaanko ${name} listalta?`);
+      li.append(b);
+    }
+    return li;
+  }));
+
+  const showNew = view === "newcode";
+  show("newCodeSec", showNew);
+  show("meSec", !!me && !showNew);
+  show("joinSec", !me && !showNew && view === "join" && !pub.drawn);
+  show("loginSec", !me && !showNew && (view === "login" || pub.drawn));
+  show("backToJoin", !pub.drawn);
+
+  if (me) {
+    $("meName").textContent = me.name;
+    $("meCode").textContent = token;
+    show("meWaiting", !me.drawn);
+    show("meDrawn", me.drawn);
+    show("leaveBtn", !me.drawn);
+    $("giftTo").textContent = me.giftTo || "";
+  }
+  show("drawBtn", !pub.drawn);
+}
+
+$("joinForm").onsubmit = async (e) => {
+  e.preventDefault();
+  $("joinErr").textContent = "";
+  const btn = $("joinForm").querySelector("button");
+  btn.disabled = true;
+  try {
+    const r = await api("/api/join", { name: $("name").value });
+    token = r.token; ls.set("arvontaToken", token);
+    $("name").value = "";
+    $("newCode").textContent = token;
+    view = "newcode";
+    await refresh();
+  } catch (err) { $("joinErr").textContent = err.message; }
+  finally { btn.disabled = false; }
+};
+
+$("newCodeOk").onclick = () => { view = "join"; refresh(); };
+$("haveCode").onclick = () => { view = "login"; refresh(); };
+$("backToJoin").onclick = () => { view = "join"; $("loginErr").textContent = ""; refresh(); };
+
+$("loginForm").onsubmit = async (e) => {
+  e.preventDefault();
+  $("loginErr").textContent = "";
+  const code = $("loginCode").value.trim().toLowerCase();
+  try {
+    await api("/api/me", { token: code });
+    token = code; ls.set("arvontaToken", token);
+    $("loginCode").value = ""; view = "join";
+    await refresh();
+  } catch (err) { $("loginErr").textContent = err.message; }
+};
+
+$("revealBtn").onclick = () => { show("revealBox", false); show("giftBox", true); };
+$("hideBtn").onclick = () => { show("revealBox", true); show("giftBox", false); };
+$("showCode").onclick = () => {
+  const open = $("meCode").classList.contains("hidden");
+  show("meCode", open);
+  $("showCode").textContent = open ? "Piilota koodi" : "Näytä koodini";
+};
+
+$("logoutBtn").onclick = () => {
+  token = null; ls.del("arvontaToken");
+  show("revealBox", true); show("giftBox", false); show("meCode", false);
+  $("showCode").textContent = "Näytä koodini";
+  refresh();
+};
+
+$("leaveBtn").onclick = async () => {
+  if (!confirm("Poistutaanko arvonnasta?")) return;
+  try { await api("/api/leave", { token }); } catch (err) { alert(err.message); }
+  token = null; ls.del("arvontaToken");
+  refresh();
+};
+
+$("adminToggle").onclick = () => show("adminSec", $("adminSec").classList.contains("hidden"));
+
+$("adminForm").onsubmit = async (e) => {
+  e.preventDefault();
+  $("adminErr").textContent = "";
+  try {
+    const code = $("adminCode").value.trim();
+    await api("/api/admin-check", { adminCode: code });
+    adminCode = code;
+    show("adminForm", false); show("adminTools", true);
+    refresh();
+  } catch (err) { $("adminErr").textContent = err.message; }
+};
+
+async function adminAction(path, extra, question) {
+  if (question && !confirm(question)) return;
+  $("adminErr").textContent = "";
+  try { await api(path, { adminCode, ...extra }); await refresh(); }
+  catch (err) { $("adminErr").textContent = err.message; }
+}
+
+$("drawBtn").onclick = () => adminAction("/api/draw", {},
+  `Arvotaanko nyt? Mukana ${pub.participants.length}. Tämän jälkeen listalle ei voi enää liittyä.`);
+$("resetBtn").onclick = () => adminAction("/api/reset", {},
+  "Tyhjennetäänkö lista ja arvonta kokonaan? Tätä ei voi perua.");
+
+refresh().catch(() => { $("status").textContent = "Sivua ei saatu ladattua. Kokeile hetken päästä uudestaan."; });
+setInterval(() => { if (document.visibilityState === "visible") refresh().catch(() => {}); }, 15000);
+</script>
+</body>
+</html>

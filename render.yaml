@@ -1,0 +1,19 @@
+services:
+  - type: web
+    name: lahja-arvonta
+    runtime: node
+    plan: free
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /healthz
+    envVars:
+      - key: ADMIN_CODE
+        sync: false
+      - key: DATABASE_URL
+        fromDatabase:
+          name: lahja-arvonta-db
+          property: connectionString
+
+databases:
+  - name: lahja-arvonta-db
+    plan: free
