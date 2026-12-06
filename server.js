@@ -150,7 +150,7 @@ const isClaimed = (p) => !!p.tokenHash;
 const cleanName = (n) => (typeof n === "string" ? n.trim().replace(/\s+/g, " ") : "");
 const cleanCode = (c) => {
   c = typeof c === "string" ? c.trim() : "";
-  if (c.length < 4 || c.length > 40) throw httpErr(400, "Koodissa pitää olla vähintään 4 merkkiä.");
+  if (c.length < 4 || c.length > 40) throw httpErr(400, "Salasanassa pitää olla vähintään 4 merkkiä.");
   return c;
 };
 
@@ -159,7 +159,7 @@ async function runDraw() {
   const ps = state.participants;
   if (ps.length < 3) throw httpErr(400, "Mukana pitää olla vähintään kolme.");
   const missing = ps.filter((p) => !isClaimed(p)).map((p) => p.name);
-  if (missing.length) throw httpErr(400, "Koodi puuttuu vielä: " + missing.join(", "));
+  if (missing.length) throw httpErr(400, "Salasana puuttuu vielä: " + missing.join(", "));
   const perm = derangement(ps.length);
   ps.forEach((p, i) => { p.gift = encryptFor(p.publicKey, ps[perm[i]].name); });
   state.drawn = true;
@@ -208,7 +208,7 @@ const routes = {
       if (state.drawn) throw httpErr(409, "Arvonta on jo tehty.");
       const p = state.participants.find((x) => x.id === target.id);
       if (!p) throw httpErr(404, "Nimeä ei löytynyt listalta.");
-      if (isClaimed(p)) throw httpErr(409, "Tälle nimelle on jo valittu koodi. Kirjaudu sillä, tai pyydä järjestäjää nollaamaan se.");
+      if (isClaimed(p)) throw httpErr(409, "Tälle nimelle on jo valittu salasana. Kirjaudu sillä, tai pyydä järjestäjää nollaamaan se.");
       Object.assign(p, { salt, tokenHash: tokenHash(token), ...keys });
       if (state.autoDraw && state.participants.length >= 3 && state.participants.every(isClaimed)) await runDraw();
       await store.save(state);
@@ -220,21 +220,21 @@ const routes = {
   "POST /api/login": async ({ name, code }) => {
     name = typeof name === "string" ? name.trim() : "";
     code = typeof code === "string" ? code.trim() : "";
-    if (!code) throw httpErr(400, "Kirjoita koodisi.");
+    if (!code) throw httpErr(400, "Kirjoita salasanasi.");
     if (!name) {
       const old = findByToken(code.toLowerCase());
       if (old) return { token: code.toLowerCase() };
-      throw httpErr(400, "Kirjoita nimesi ja koodisi.");
+      throw httpErr(400, "Kirjoita nimesi ja salasanasi.");
     }
     checkRate(name);
     const p = state.participants.find((x) => normName(x.name) === normName(name));
-    if (p && !isClaimed(p)) throw httpErr(409, "Tälle nimelle ei ole vielä koodia. Klikkaa nimeäsi listassa.");
+    if (p && !isClaimed(p)) throw httpErr(409, "Tälle nimelle ei ole vielä salasanaa. Klikkaa nimeäsi listassa.");
     let token = null;
     if (p && p.salt) token = await deriveToken(p.name, code, p.salt);
     else if (p) token = code.toLowerCase(); // vanha pitkä koodi
     if (!p || !safeEqual(p.tokenHash, tokenHash(token))) {
       noteFail(name);
-      throw httpErr(403, "Nimi tai koodi ei täsmää.");
+      throw httpErr(403, "Nimi tai salasana ei täsmää.");
     }
     return { token };
   },
@@ -264,20 +264,14 @@ const routes = {
     return { ok: true, count: state.participants.length };
   }),
 
-  // Uusi arvonta samoilla nimillä. Jokaisen salasanaksi tulee nimi + 1 (esim. erik1),
-  // ja arvonta tehdään heti.
+  // Uusi arvonta samoilla nimillä: salasanat ja vanha arvonta pyyhitään.
+  // Jokainen klikkaa nimeään ja keksii salasanan; arvonta tehdään itsestään, kun kaikki ovat valmiita.
   "POST /api/redraw": ({ adminCode }) => exclusive(async () => {
     requireAdmin(adminCode);
     if (state.participants.length < 3) throw httpErr(400, "Mukana pitää olla vähintään kolme.");
-    const fresh = await Promise.all(state.participants.map(async (p) => {
-      const salt = crypto.randomBytes(16).toString("hex");
-      const token = await deriveToken(p.name, normName(p.name).replace(/\s+/g, "") + "1", salt);
-      return { id: p.id, name: p.name, salt, tokenHash: tokenHash(token), ...(await makeKeys(token)) };
-    }));
-    state.participants = fresh;
+    state.participants = state.participants.map((p) => ({ id: p.id, name: p.name }));
     state.drawn = false;
-    state.autoDraw = false;
-    await runDraw();
+    state.autoDraw = true;
     await store.save(state);
     return { ok: true };
   }),

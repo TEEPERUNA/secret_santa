@@ -110,11 +110,11 @@
     <form id="joinForm">
       <input id="name" autocomplete="off" maxlength="40" placeholder="Nimesi">
       <div class="line" style="margin-top:14px">
-        <input id="joinCode" autocomplete="off" maxlength="40" placeholder="Keksi oma koodi, esim. 1234">
+        <input id="joinCode" autocomplete="off" maxlength="40" placeholder="Keksi salasana">
         <button>Liity</button>
       </div>
     </form>
-    <p class="small" style="margin:8px 0 0">Nimellä ja koodilla pääset katsomaan arvontasi miltä laitteelta tahansa. Älä kerro koodia muille.</p>
+    <p class="small" style="margin:8px 0 0">Nimelläsi ja salasanalla pääset katsomaan arvontasi miltä laitteelta tahansa. Älä kerro sitä muille.</p>
     <p class="err" id="joinErr"></p>
     <button class="link" id="haveCode">Olen jo mukana</button>
   </section>
@@ -123,10 +123,10 @@
   <section id="claimSec" class="hidden">
     <p class="label">Olet <span id="claimName"></span></p>
     <form id="claimForm" class="line">
-      <input id="claimCode" autocomplete="off" maxlength="40" placeholder="Keksi oma koodi, esim. 1234">
+      <input id="claimCode" autocomplete="off" maxlength="40" placeholder="Keksi salasana">
       <button>Valmis</button>
     </form>
-    <p class="small" style="margin:8px 0 0">Tällä koodilla ja nimelläsi näet lahjansaajasi miltä laitteelta tahansa. Älä kerro koodia muille.</p>
+    <p class="small" style="margin:8px 0 0">Nimelläsi ja tällä salasanalla näet lahjansaajasi miltä laitteelta tahansa. Älä kerro sitä muille.</p>
     <p class="err" id="claimErr"></p>
     <button class="link" id="claimBack">En ole tämä</button>
   </section>
@@ -137,7 +137,7 @@
     <form id="loginForm">
       <input id="loginName" autocomplete="off" maxlength="40" placeholder="Nimesi">
       <div class="line" style="margin-top:14px">
-        <input id="loginCode" autocomplete="off" placeholder="Salasana (nimesi + 1, esim. erik1)">
+        <input id="loginCode" autocomplete="off" placeholder="Salasanasi">
         <button>Jatka</button>
       </div>
     </form>
@@ -185,7 +185,7 @@
         <button>Avaa</button>
       </form>
       <div id="adminTools" class="hidden">
-        <p class="small" style="margin-top:0">Ennen arvontaa voit poistaa nimiä tai nollata jonkun koodin, jos hän unohti sen. Arvonnan jälkeen kukaan, et sinäkään, näe kuka sai kenet.</p>
+        <p class="small" style="margin-top:0">Ennen arvontaa voit poistaa nimiä tai nollata jonkun salasanan, jos hän unohti sen. Arvonnan jälkeen kukaan, et sinäkään, näe kuka sai kenet.</p>
         <div class="actions" style="align-items:center">
           <button id="drawBtn">Tee arvonta</button>
           <button class="link" id="redrawBtn">Arvo uudelleen samoilla nimillä</button>
@@ -232,9 +232,9 @@ async function refresh() {
   const n = pub.participants.length;
   const readyCount = pub.participants.filter((p) => p.ready).length;
   $("status").textContent = pub.drawn
-    ? "Arvonta on tehty. Kirjaudu nimelläsi, niin näet kenelle ostat lahjan."
+    ? "Arvonta on tehty. Kirjaudu nimelläsi ja salasanallasi, niin näet kenelle ostat lahjan."
     : pub.autoDraw
-      ? `Etsi nimesi listasta ja keksi itsellesi koodi. Arvonta tehdään heti, kun kaikki ovat valmiina (${readyCount}/${n}).`
+      ? `Klikkaa listasta omaa nimeäsi ja keksi itsellesi salasana. Arvonta tehdään heti, kun kaikki ovat valmiina (${readyCount}/${n}).`
       : "Laita nimesi listalle. Kun kaikki ovat mukana, arvotaan kuka ostaa lahjan kenelle.";
 
   $("count").textContent = n ? `(${n})` : "";
@@ -260,8 +260,8 @@ async function refresh() {
     }
     if (adminCode && !pub.drawn && ready) {
       const b = document.createElement("button");
-      b.className = "link x"; b.textContent = "nollaa koodi";
-      b.onclick = () => adminAction("/api/unclaim", { name }, `Nollataanko henkilön ${name} koodi? Hän valitsee sitten uuden.`);
+      b.className = "link x"; b.textContent = "nollaa salasana";
+      b.onclick = () => adminAction("/api/unclaim", { name }, `Nollataanko henkilön ${name} salasana? Hän valitsee sitten uuden.`);
       li.append(b);
     }
     if (adminCode && !pub.drawn) {
@@ -277,15 +277,16 @@ async function refresh() {
   show("meSec", !!me);
   show("claimSec", !me && view === "claim");
   $("claimName").textContent = claimName || "";
-  show("joinSec", !me && view === "join" && !pub.drawn);
-  show("loginSec", !me && (view === "login" || (pub.drawn && view !== "claim")));
-  show("backToJoin", !pub.drawn);
+  const loginMode = pub.drawn || pub.autoDraw;   // kaikki ovat jo listalla
+  show("joinSec", !me && view === "join" && !loginMode);
+  show("loginSec", !me && (view === "login" || (loginMode && view !== "claim")));
+  show("backToJoin", !loginMode);
 
   if (me) {
     $("meName").textContent = me.name;
     show("meWaiting", !me.drawn);
     $("meWaiting").textContent = pub.autoDraw
-      ? `Koodisi on tallessa. Odotetaan muita: ${readyCount}/${n} valmiina. Arvonta tehdään itsestään, kun kaikki ovat valmiita. Tule sitten katsomaan tältä sivulta.`
+      ? `Salasanasi on tallessa. Odotetaan muita: ${readyCount}/${n} valmiina. Arvonta tehdään itsestään, kun kaikki ovat valmiita. Tule sitten katsomaan tältä sivulta.`
       : "Olet listalla. Kun kaikki ovat mukana, arvonta tehdään. Katso sitten tältä sivulta, kenelle ostat lahjan.";
     show("meDrawn", me.drawn);
     show("leaveBtn", !me.drawn);
@@ -379,7 +380,7 @@ async function adminAction(path, extra, question) {
 $("drawBtn").onclick = () => adminAction("/api/draw", {},
   `Arvotaanko nyt? Mukana ${pub.participants.length}. Tämän jälkeen listalle ei voi enää liittyä.`);
 $("redrawBtn").onclick = () => adminAction("/api/redraw", {},
-  "Arvotaanko uudelleen samoilla nimillä? Vanha arvonta poistuu. Jokaisen salasanaksi tulee nimi + 1 (esim. erik1).");
+  "Arvotaanko uudelleen samoilla nimillä? Vanha arvonta ja salasanat poistuvat. Jokainen klikkaa sitten omaa nimeään ja keksii salasanan, ja arvonta tehdään itsestään kun kaikki ovat valmiita.");
 $("resetBtn").onclick = () => adminAction("/api/reset", {},
   "Tyhjennetäänkö lista ja arvonta kokonaan? Tätä ei voi perua.");
 
