@@ -82,7 +82,7 @@ const tokenHash = (token) => crypto.createHash("sha256").update("id:" + token).d
 
 // Nimi + oma koodi -> pitkä sisäinen avain. Hidas tarkoituksella, ettei koodia voi arvata nopeasti.
 async function deriveToken(name, code, salt) {
-  const buf = await scrypt(normName(name) + "|" + String(code).trim(), Buffer.from(salt, "hex"), 32, { N: 32768, r: 8, p: 1, maxmem: 64 * 1024 * 1024 });
+  const buf = await scrypt(normName(name) + "|" + String(code).trim().toLowerCase(), Buffer.from(salt, "hex"), 32, { N: 32768, r: 8, p: 1, maxmem: 64 * 1024 * 1024 });
   return buf.toString("hex");
 }
 
@@ -146,30 +146,73 @@ function httpErr(status, message) {
   return Object.assign(new Error(message), { status });
 }
 
+const isClaimed = (p) => !!p.tokenHash;
+const cleanName = (n) => (typeof n === "string" ? n.trim().replace(/\s+/g, " ") : "");
+const cleanCode = (c) => {
+  c = typeof c === "string" ? c.trim() : "";
+  if (c.length < 4 || c.length > 40) throw httpErr(400, "Koodissa pitää olla vähintään 4 merkkiä.");
+  return c;
+};
+
+// Arpoo ja lukitsee jokaisen tuloksen hänen omalla avaimellaan. Ajetaan jonon sisällä.
+async function runDraw() {
+  const ps = state.participants;
+  if (ps.length < 3) throw httpErr(400, "Mukana pitää olla vähintään kolme.");
+  const missing = ps.filter((p) => !isClaimed(p)).map((p) => p.name);
+  if (missing.length) throw httpErr(400, "Koodi puuttuu vielä: " + missing.join(", "));
+  const perm = derangement(ps.length);
+  ps.forEach((p, i) => { p.gift = encryptFor(p.publicKey, ps[perm[i]].name); });
+  state.drawn = true;
+  state.autoDraw = false;
+}
+
 const routes = {
   "GET /api/state": async () => ({
     drawn: state.drawn,
-    participants: state.participants.map((p) => p.name),
+    autoDraw: !!state.autoDraw,
+    participants: state.participants.map((p) => ({ name: p.name, ready: isClaimed(p) })),
   }),
 
+  // Uusi nimi listalle.
   "POST /api/join": async ({ name, code }) => {
-    name = typeof name === "string" ? name.trim().replace(/\s+/g, " ") : "";
-    code = typeof code === "string" ? code.trim() : "";
+    name = cleanName(name);
     if (!name || name.length > 40) throw httpErr(400, "Kirjoita nimi (max 40 merkkiä).");
-    if (code.length < 4 || code.length > 40) throw httpErr(400, "Koodissa pitää olla vähintään 4 merkkiä.");
+    code = cleanCode(code);
     if (state.drawn) throw httpErr(409, "Arvonta on jo tehty.");
     if (state.participants.some((p) => normName(p.name) === normName(name)))
-      throw httpErr(409, "Tuo nimi on jo listalla. Kirjaudu omalla koodillasi.");
+      throw httpErr(409, "Tuo nimi on jo listalla. Klikkaa nimeäsi listassa tai kirjaudu.");
     const salt = crypto.randomBytes(16).toString("hex");
     const token = await deriveToken(name, code, salt);
     const keys = await makeKeys(token); // hidas osa, tehdään ennen jonoa
     return exclusive(async () => {
       if (state.drawn) throw httpErr(409, "Arvonta on jo tehty.");
       if (state.participants.some((p) => normName(p.name) === normName(name)))
-        throw httpErr(409, "Tuo nimi on jo listalla. Kirjaudu omalla koodillasi.");
+        throw httpErr(409, "Tuo nimi on jo listalla.");
       state.participants.push({ id: crypto.randomUUID(), name, salt, tokenHash: tokenHash(token), ...keys });
       await store.save(state);
       return { token, name };
+    });
+  },
+
+  // Listalla jo olevan nimen ottaminen omaksi: asetetaan oma koodi.
+  // Kun viimeinenkin on asettanut koodinsa, arvonta tehdään automaattisesti.
+  "POST /api/claim": async ({ name, code }) => {
+    name = cleanName(name);
+    code = cleanCode(code);
+    const salt = crypto.randomBytes(16).toString("hex");
+    const target = state.participants.find((p) => normName(p.name) === normName(name));
+    if (!target) throw httpErr(404, "Nimeä ei löytynyt listalta.");
+    const token = await deriveToken(target.name, code, salt);
+    const keys = await makeKeys(token);
+    return exclusive(async () => {
+      if (state.drawn) throw httpErr(409, "Arvonta on jo tehty.");
+      const p = state.participants.find((x) => x.id === target.id);
+      if (!p) throw httpErr(404, "Nimeä ei löytynyt listalta.");
+      if (isClaimed(p)) throw httpErr(409, "Tälle nimelle on jo valittu koodi. Kirjaudu sillä, tai pyydä järjestäjää nollaamaan se.");
+      Object.assign(p, { salt, tokenHash: tokenHash(token), ...keys });
+      if (state.autoDraw && state.participants.length >= 3 && state.participants.every(isClaimed)) await runDraw();
+      await store.save(state);
+      return { token, name: p.name };
     });
   },
 
@@ -185,6 +228,7 @@ const routes = {
     }
     checkRate(name);
     const p = state.participants.find((x) => normName(x.name) === normName(name));
+    if (p && !isClaimed(p)) throw httpErr(409, "Tälle nimelle ei ole vielä koodia. Klikkaa nimeäsi listassa.");
     let token = null;
     if (p && p.salt) token = await deriveToken(p.name, code, p.salt);
     else if (p) token = code.toLowerCase(); // vanha pitkä koodi
@@ -215,13 +259,38 @@ const routes = {
   "POST /api/draw": ({ adminCode }) => exclusive(async () => {
     requireAdmin(adminCode);
     if (state.drawn) throw httpErr(409, "Arvonta on jo tehty.");
-    const ps = state.participants;
-    if (ps.length < 3) throw httpErr(400, "Mukana pitää olla vähintään kolme.");
-    const perm = derangement(ps.length);
-    ps.forEach((p, i) => { p.gift = encryptFor(p.publicKey, ps[perm[i]].name); });
-    state.drawn = true;
+    await runDraw();
     await store.save(state);
-    return { ok: true, count: ps.length };
+    return { ok: true, count: state.participants.length };
+  }),
+
+  // Uusi arvonta samoilla nimillä. Jokaisen salasanaksi tulee nimi + 1 (esim. erik1),
+  // ja arvonta tehdään heti.
+  "POST /api/redraw": ({ adminCode }) => exclusive(async () => {
+    requireAdmin(adminCode);
+    if (state.participants.length < 3) throw httpErr(400, "Mukana pitää olla vähintään kolme.");
+    const fresh = await Promise.all(state.participants.map(async (p) => {
+      const salt = crypto.randomBytes(16).toString("hex");
+      const token = await deriveToken(p.name, normName(p.name).replace(/\s+/g, "") + "1", salt);
+      return { id: p.id, name: p.name, salt, tokenHash: tokenHash(token), ...(await makeKeys(token)) };
+    }));
+    state.participants = fresh;
+    state.drawn = false;
+    state.autoDraw = false;
+    await runDraw();
+    await store.save(state);
+    return { ok: true };
+  }),
+
+  // Järjestäjä voi vapauttaa nimen, jos joku unohti koodinsa tai valitsi väärän nimen (ennen arvontaa).
+  "POST /api/unclaim": ({ adminCode, name }) => exclusive(async () => {
+    requireAdmin(adminCode);
+    if (state.drawn) throw httpErr(409, "Arvonta on jo tehty.");
+    const i = state.participants.findIndex((p) => p.name === name);
+    if (i < 0) throw httpErr(404, "Nimeä ei löytynyt.");
+    state.participants[i] = { id: state.participants[i].id, name: state.participants[i].name };
+    await store.save(state);
+    return { ok: true };
   }),
 
   "POST /api/remove": ({ adminCode, name }) => exclusive(async () => {
@@ -230,6 +299,7 @@ const routes = {
     const before = state.participants.length;
     state.participants = state.participants.filter((p) => p.name !== name);
     if (state.participants.length === before) throw httpErr(404, "Nimeä ei löytynyt.");
+    if (state.autoDraw && state.participants.length >= 3 && state.participants.every(isClaimed)) await runDraw();
     await store.save(state);
     return { ok: true };
   }),

@@ -92,6 +92,9 @@
   .err { color: var(--accent); font-size: .9rem; margin: 8px 0 0; min-height: 1.2em; }
   .actions { display: flex; gap: 18px; flex-wrap: wrap; margin-top: 14px; }
 
+  ol li .ready { color: var(--soft); font-size: .85rem; }
+  ol li .mine { font-size: .9rem; color: var(--accent); }
+  ol li .mine:hover { color: var(--ink); }
   footer { border-top: 1px solid var(--rule); padding-top: 18px; }
   .hidden { display: none !important; }
 </style>
@@ -116,13 +119,25 @@
     <button class="link" id="haveCode">Olen jo mukana</button>
   </section>
 
+  <!-- Ota oma nimi -->
+  <section id="claimSec" class="hidden">
+    <p class="label">Olet <span id="claimName"></span></p>
+    <form id="claimForm" class="line">
+      <input id="claimCode" autocomplete="off" maxlength="40" placeholder="Keksi oma koodi, esim. 1234">
+      <button>Valmis</button>
+    </form>
+    <p class="small" style="margin:8px 0 0">Tällä koodilla ja nimelläsi näet lahjansaajasi miltä laitteelta tahansa. Älä kerro koodia muille.</p>
+    <p class="err" id="claimErr"></p>
+    <button class="link" id="claimBack">En ole tämä</button>
+  </section>
+
   <!-- Kirjaudu koodilla -->
   <section id="loginSec" class="hidden">
-    <p class="label">Kirjaudu koodilla</p>
+    <p class="label">Kirjaudu</p>
     <form id="loginForm">
       <input id="loginName" autocomplete="off" maxlength="40" placeholder="Nimesi">
       <div class="line" style="margin-top:14px">
-        <input id="loginCode" autocomplete="off" placeholder="Koodisi">
+        <input id="loginCode" autocomplete="off" placeholder="Salasana (nimesi + 1, esim. erik1)">
         <button>Jatka</button>
       </div>
     </form>
@@ -170,9 +185,10 @@
         <button>Avaa</button>
       </form>
       <div id="adminTools" class="hidden">
-        <p class="small" style="margin-top:0">Voit poistaa nimiä listalta ennen arvontaa. Arvonnan jälkeen kukaan, et sinäkään, näe kuka sai kenet.</p>
+        <p class="small" style="margin-top:0">Ennen arvontaa voit poistaa nimiä tai nollata jonkun koodin, jos hän unohti sen. Arvonnan jälkeen kukaan, et sinäkään, näe kuka sai kenet.</p>
         <div class="actions" style="align-items:center">
           <button id="drawBtn">Tee arvonta</button>
+          <button class="link" id="redrawBtn">Arvo uudelleen samoilla nimillä</button>
           <button class="link" id="resetBtn">Tyhjennä kaikki</button>
         </div>
       </div>
@@ -192,7 +208,8 @@ const ls = {
 
 let token = ls.get("arvontaToken");
 let adminCode = null;
-let view = "join";        // join | login
+let view = "join";        // join | login | claim
+let claimName = null;
 let pub = { drawn: false, participants: [] };
 
 async function api(path, body) {
@@ -213,13 +230,16 @@ async function refresh() {
   }
 
   const n = pub.participants.length;
+  const readyCount = pub.participants.filter((p) => p.ready).length;
   $("status").textContent = pub.drawn
-    ? "Arvonta on tehty. Jokainen näkee vain oman lahjansaajansa."
-    : "Laita nimesi listalle. Kun kaikki ovat mukana, arvotaan kuka ostaa lahjan kenelle.";
+    ? "Arvonta on tehty. Kirjaudu nimelläsi, niin näet kenelle ostat lahjan."
+    : pub.autoDraw
+      ? `Etsi nimesi listasta ja keksi itsellesi koodi. Arvonta tehdään heti, kun kaikki ovat valmiina (${readyCount}/${n}).`
+      : "Laita nimesi listalle. Kun kaikki ovat mukana, arvotaan kuka ostaa lahjan kenelle.";
 
   $("count").textContent = n ? `(${n})` : "";
   show("emptyList", n === 0);
-  $("list").replaceChildren(...pub.participants.map((name) => {
+  $("list").replaceChildren(...pub.participants.map(({ name, ready }) => {
     const li = document.createElement("li");
     const who = document.createElement("span");
     who.className = "who"; who.textContent = name;
@@ -228,6 +248,21 @@ async function refresh() {
       const y = document.createElement("span");
       y.className = "you"; y.textContent = "sinä";
       li.append(y);
+    } else if (!pub.drawn && !ready && !me) {
+      const b = document.createElement("button");
+      b.className = "link mine"; b.textContent = "tämä olen minä";
+      b.onclick = () => { view = "claim"; claimName = name; $("claimErr").textContent = ""; refresh(); window.scrollTo(0, 0); };
+      li.append(b);
+    } else if (!pub.drawn && ready && (pub.autoDraw || adminCode)) {
+      const r = document.createElement("span");
+      r.className = "ready"; r.textContent = "valmis";
+      li.append(r);
+    }
+    if (adminCode && !pub.drawn && ready) {
+      const b = document.createElement("button");
+      b.className = "link x"; b.textContent = "nollaa koodi";
+      b.onclick = () => adminAction("/api/unclaim", { name }, `Nollataanko henkilön ${name} koodi? Hän valitsee sitten uuden.`);
+      li.append(b);
     }
     if (adminCode && !pub.drawn) {
       const b = document.createElement("button");
@@ -238,14 +273,20 @@ async function refresh() {
     return li;
   }));
 
+  if (view === "claim" && (me || pub.drawn || !pub.participants.some((p) => p.name === claimName && !p.ready))) view = "join";
   show("meSec", !!me);
+  show("claimSec", !me && view === "claim");
+  $("claimName").textContent = claimName || "";
   show("joinSec", !me && view === "join" && !pub.drawn);
-  show("loginSec", !me && (view === "login" || pub.drawn));
+  show("loginSec", !me && (view === "login" || (pub.drawn && view !== "claim")));
   show("backToJoin", !pub.drawn);
 
   if (me) {
     $("meName").textContent = me.name;
     show("meWaiting", !me.drawn);
+    $("meWaiting").textContent = pub.autoDraw
+      ? `Koodisi on tallessa. Odotetaan muita: ${readyCount}/${n} valmiina. Arvonta tehdään itsestään, kun kaikki ovat valmiita. Tule sitten katsomaan tältä sivulta.`
+      : "Olet listalla. Kun kaikki ovat mukana, arvonta tehdään. Katso sitten tältä sivulta, kenelle ostat lahjan.";
     show("meDrawn", me.drawn);
     show("leaveBtn", !me.drawn);
     $("giftTo").textContent = me.giftTo || "";
@@ -266,6 +307,21 @@ $("joinForm").onsubmit = async (e) => {
   } catch (err) { $("joinErr").textContent = err.message; }
   finally { btn.disabled = false; }
 };
+
+$("claimForm").onsubmit = async (e) => {
+  e.preventDefault();
+  $("claimErr").textContent = "";
+  const btn = $("claimForm").querySelector("button");
+  btn.disabled = true;
+  try {
+    const r = await api("/api/claim", { name: claimName, code: $("claimCode").value });
+    token = r.token; ls.set("arvontaToken", token);
+    $("claimCode").value = ""; view = "join";
+    await refresh();
+  } catch (err) { $("claimErr").textContent = err.message; }
+  finally { btn.disabled = false; }
+};
+$("claimBack").onclick = () => { view = "join"; refresh(); };
 
 $("haveCode").onclick = () => { view = "login"; refresh(); };
 $("backToJoin").onclick = () => { view = "join"; $("loginErr").textContent = ""; refresh(); };
@@ -322,6 +378,8 @@ async function adminAction(path, extra, question) {
 
 $("drawBtn").onclick = () => adminAction("/api/draw", {},
   `Arvotaanko nyt? Mukana ${pub.participants.length}. Tämän jälkeen listalle ei voi enää liittyä.`);
+$("redrawBtn").onclick = () => adminAction("/api/redraw", {},
+  "Arvotaanko uudelleen samoilla nimillä? Vanha arvonta poistuu. Jokaisen salasanaksi tulee nimi + 1 (esim. erik1).");
 $("resetBtn").onclick = () => adminAction("/api/reset", {},
   "Tyhjennetäänkö lista ja arvonta kokonaan? Tätä ei voi perua.");
 
