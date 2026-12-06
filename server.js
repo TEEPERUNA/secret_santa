@@ -4,8 +4,8 @@
 // Muuten paikallisessa data.json-tiedostossa.
 //
 // Yksityisyys:
-// - Liittyessään jokainen saa satunnaisen salaisen koodin. Palvelin tallentaa
-//   koodista vain tiivisteen.
+// - Liittyessään jokainen keksii oman koodin. Kirjautuminen on nimi + koodi.
+//   Palvelin tallentaa vain koodista johdetun tiivisteen (scrypt + suola).
 // - Jokaiselle luodaan oma RSA-avainpari, jonka yksityinen avain on lukittu
 //   hänen koodillaan. Arvonnassa kunkin lahjansaaja salataan heti hänen
 //   julkisella avaimellaan. Kokonaislistaa ei tallenneta eikä lokiteta,
@@ -77,7 +77,27 @@ const exclusive = (fn) => {
 // ---------- krypto ----------
 
 const generateKeyPair = promisify(crypto.generateKeyPair);
+const scrypt = promisify(crypto.scrypt);
 const tokenHash = (token) => crypto.createHash("sha256").update("id:" + token).digest("hex");
+
+// Nimi + oma koodi -> pitkä sisäinen avain. Hidas tarkoituksella, ettei koodia voi arvata nopeasti.
+async function deriveToken(name, code, salt) {
+  const buf = await scrypt(normName(name) + "|" + String(code).trim(), Buffer.from(salt, "hex"), 32, { N: 32768, r: 8, p: 1, maxmem: 64 * 1024 * 1024 });
+  return buf.toString("hex");
+}
+
+// Yksinkertainen arvausraja: 8 väärää yritystä / nimi / 15 min.
+const fails = new Map();
+function checkRate(name) {
+  const f = fails.get(normName(name));
+  if (f && f.count >= 8 && Date.now() - f.since < 15 * 60 * 1000)
+    throw httpErr(429, "Liian monta väärää yritystä. Odota vartti.");
+}
+function noteFail(name) {
+  const k = normName(name), f = fails.get(k);
+  if (!f || Date.now() - f.since > 15 * 60 * 1000) fails.set(k, { count: 1, since: Date.now() });
+  else f.count++;
+}
 
 const makeKeys = (token) =>
   generateKeyPair("rsa", {
@@ -132,19 +152,47 @@ const routes = {
     participants: state.participants.map((p) => p.name),
   }),
 
-  "POST /api/join": async ({ name }) => {
+  "POST /api/join": async ({ name, code }) => {
     name = typeof name === "string" ? name.trim().replace(/\s+/g, " ") : "";
+    code = typeof code === "string" ? code.trim() : "";
     if (!name || name.length > 40) throw httpErr(400, "Kirjoita nimi (max 40 merkkiä).");
-    const token = crypto.randomBytes(16).toString("hex");
+    if (code.length < 4 || code.length > 40) throw httpErr(400, "Koodissa pitää olla vähintään 4 merkkiä.");
+    if (state.drawn) throw httpErr(409, "Arvonta on jo tehty.");
+    if (state.participants.some((p) => normName(p.name) === normName(name)))
+      throw httpErr(409, "Tuo nimi on jo listalla. Kirjaudu omalla koodillasi.");
+    const salt = crypto.randomBytes(16).toString("hex");
+    const token = await deriveToken(name, code, salt);
     const keys = await makeKeys(token); // hidas osa, tehdään ennen jonoa
     return exclusive(async () => {
       if (state.drawn) throw httpErr(409, "Arvonta on jo tehty.");
       if (state.participants.some((p) => normName(p.name) === normName(name)))
-        throw httpErr(409, "Tuo nimi on jo listalla.");
-      state.participants.push({ id: crypto.randomUUID(), name, tokenHash: tokenHash(token), ...keys });
+        throw httpErr(409, "Tuo nimi on jo listalla. Kirjaudu omalla koodillasi.");
+      state.participants.push({ id: crypto.randomUUID(), name, salt, tokenHash: tokenHash(token), ...keys });
       await store.save(state);
       return { token, name };
     });
+  },
+
+  // Kirjautuminen nimellä ja koodilla. Toimii myös vanhalla pitkällä koodilla.
+  "POST /api/login": async ({ name, code }) => {
+    name = typeof name === "string" ? name.trim() : "";
+    code = typeof code === "string" ? code.trim() : "";
+    if (!code) throw httpErr(400, "Kirjoita koodisi.");
+    if (!name) {
+      const old = findByToken(code.toLowerCase());
+      if (old) return { token: code.toLowerCase() };
+      throw httpErr(400, "Kirjoita nimesi ja koodisi.");
+    }
+    checkRate(name);
+    const p = state.participants.find((x) => normName(x.name) === normName(name));
+    let token = null;
+    if (p && p.salt) token = await deriveToken(p.name, code, p.salt);
+    else if (p) token = code.toLowerCase(); // vanha pitkä koodi
+    if (!p || !safeEqual(p.tokenHash, tokenHash(token))) {
+      noteFail(name);
+      throw httpErr(403, "Nimi tai koodi ei täsmää.");
+    }
+    return { token };
   },
 
   "POST /api/me": async ({ token }) => {

@@ -1,7 +1,8 @@
 # Lahja-arvonta
 
 Perheen joululahja-arvonta. Kaikki lisäävät nimensä, järjestäjä painaa "Tee arvonta",
-ja jokainen näkee vain oman lahjansaajansa. Kokonaislistaa ei näe kukaan, ei järjestäjäkään:
+ja jokainen näkee vain oman lahjansaajansa kirjautumalla nimellä ja omalla koodillaan.
+Kokonaislistaa ei näe kukaan, ei järjestäjäkään:
 jokaisen tulos salataan hänen omalla koodillaan.
 
 ## Renderiin

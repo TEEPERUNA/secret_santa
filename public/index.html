@@ -104,10 +104,14 @@
   <!-- Liity -->
   <section id="joinSec" class="hidden">
     <p class="label">Liity mukaan</p>
-    <form id="joinForm" class="line">
+    <form id="joinForm">
       <input id="name" autocomplete="off" maxlength="40" placeholder="Nimesi">
-      <button>Liity</button>
+      <div class="line" style="margin-top:14px">
+        <input id="joinCode" autocomplete="off" maxlength="40" placeholder="Keksi oma koodi, esim. 1234">
+        <button>Liity</button>
+      </div>
     </form>
+    <p class="small" style="margin:8px 0 0">Nimellä ja koodilla pääset katsomaan arvontasi miltä laitteelta tahansa. Älä kerro koodia muille.</p>
     <p class="err" id="joinErr"></p>
     <button class="link" id="haveCode">Olen jo mukana</button>
   </section>
@@ -115,20 +119,15 @@
   <!-- Kirjaudu koodilla -->
   <section id="loginSec" class="hidden">
     <p class="label">Kirjaudu koodilla</p>
-    <form id="loginForm" class="line">
-      <input id="loginCode" autocomplete="off" placeholder="Salainen koodi">
-      <button>Jatka</button>
+    <form id="loginForm">
+      <input id="loginName" autocomplete="off" maxlength="40" placeholder="Nimesi">
+      <div class="line" style="margin-top:14px">
+        <input id="loginCode" autocomplete="off" placeholder="Koodisi">
+        <button>Jatka</button>
+      </div>
     </form>
     <p class="err" id="loginErr"></p>
     <button class="link" id="backToJoin">Takaisin</button>
-  </section>
-
-  <!-- Uusi koodi -->
-  <section id="newCodeSec" class="hidden">
-    <p class="label">Tallenna tämä</p>
-    <p style="margin:0">Tämä on sinun koodisi. Tällä laitteella pääset sisään ilman sitä, mutta muilta laitteilta tarvitset sen. Ota vaikka kuvakaappaus.</p>
-    <div class="code" id="newCode"></div>
-    <button id="newCodeOk">Tallensin</button>
   </section>
 
   <!-- Oma tila -->
@@ -150,11 +149,9 @@
     </div>
 
     <div class="actions">
-      <button class="link" id="showCode">Näytä koodini</button>
       <button class="link" id="logoutBtn">Kirjaudu ulos</button>
       <button class="link" id="leaveBtn">Poistu arvonnasta</button>
     </div>
-    <div class="code hidden" id="meCode"></div>
   </section>
 
   <!-- Lista -->
@@ -195,7 +192,7 @@ const ls = {
 
 let token = ls.get("arvontaToken");
 let adminCode = null;
-let view = "join";        // join | login | newcode
+let view = "join";        // join | login
 let pub = { drawn: false, participants: [] };
 
 async function api(path, body) {
@@ -241,16 +238,13 @@ async function refresh() {
     return li;
   }));
 
-  const showNew = view === "newcode";
-  show("newCodeSec", showNew);
-  show("meSec", !!me && !showNew);
-  show("joinSec", !me && !showNew && view === "join" && !pub.drawn);
-  show("loginSec", !me && !showNew && (view === "login" || pub.drawn));
+  show("meSec", !!me);
+  show("joinSec", !me && view === "join" && !pub.drawn);
+  show("loginSec", !me && (view === "login" || pub.drawn));
   show("backToJoin", !pub.drawn);
 
   if (me) {
     $("meName").textContent = me.name;
-    $("meCode").textContent = token;
     show("meWaiting", !me.drawn);
     show("meDrawn", me.drawn);
     show("leaveBtn", !me.drawn);
@@ -265,44 +259,36 @@ $("joinForm").onsubmit = async (e) => {
   const btn = $("joinForm").querySelector("button");
   btn.disabled = true;
   try {
-    const r = await api("/api/join", { name: $("name").value });
+    const r = await api("/api/join", { name: $("name").value, code: $("joinCode").value });
     token = r.token; ls.set("arvontaToken", token);
-    $("name").value = "";
-    $("newCode").textContent = token;
-    view = "newcode";
+    $("name").value = ""; $("joinCode").value = "";
     await refresh();
   } catch (err) { $("joinErr").textContent = err.message; }
   finally { btn.disabled = false; }
 };
 
-$("newCodeOk").onclick = () => { view = "join"; refresh(); };
 $("haveCode").onclick = () => { view = "login"; refresh(); };
 $("backToJoin").onclick = () => { view = "join"; $("loginErr").textContent = ""; refresh(); };
 
 $("loginForm").onsubmit = async (e) => {
   e.preventDefault();
   $("loginErr").textContent = "";
-  const code = $("loginCode").value.trim().toLowerCase();
+  const btn = $("loginForm").querySelector("button");
+  btn.disabled = true;
   try {
-    await api("/api/me", { token: code });
-    token = code; ls.set("arvontaToken", token);
-    $("loginCode").value = ""; view = "join";
+    const r = await api("/api/login", { name: $("loginName").value, code: $("loginCode").value });
+    token = r.token; ls.set("arvontaToken", token);
+    $("loginName").value = ""; $("loginCode").value = ""; view = "join";
     await refresh();
   } catch (err) { $("loginErr").textContent = err.message; }
+  finally { btn.disabled = false; }
 };
 
 $("revealBtn").onclick = () => { show("revealBox", false); show("giftBox", true); };
 $("hideBtn").onclick = () => { show("revealBox", true); show("giftBox", false); };
-$("showCode").onclick = () => {
-  const open = $("meCode").classList.contains("hidden");
-  show("meCode", open);
-  $("showCode").textContent = open ? "Piilota koodi" : "Näytä koodini";
-};
-
 $("logoutBtn").onclick = () => {
   token = null; ls.del("arvontaToken");
-  show("revealBox", true); show("giftBox", false); show("meCode", false);
-  $("showCode").textContent = "Näytä koodini";
+  show("revealBox", true); show("giftBox", false);
   refresh();
 };
 
